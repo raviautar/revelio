@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+:root {
+  --primary: #4DFFD6;
+  --primary-glow: #4DFFD640;
+  --background: #060714;
+  --surface: #12142B;
+  --foreground: #E8EAFA;
+  --muted: #6C709A;
+  --accent: #A37BFE;
+  --accent-glow: #A37BFE40;
+  --danger: #FF6B6B;
+}
+
+@theme inline {
+  --color-primary: var(--primary);
+  --color-primary-glow: var(--primary-glow);
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-accent: var(--accent);
+  --color-accent-glow: var(--accent-glow);
+  --color-danger: var(--danger);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans), system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Mobile-first: prevent pull-to-refresh and rubber-banding */
+html, body {
+  overflow: hidden;
+  height: 100%;
+  height: 100dvh;
+}
+
+#app-root {
+  height: 100%;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+/* Scrollable areas opt in */
+.scrollable {
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
+/* Hide scrollbar but keep scroll */
+.scrollable::-webkit-scrollbar {
+  display: none;
+}
+.scrollable {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Selection color */
+::selection {
+  background: var(--accent);
+  color: var(--background);
+}

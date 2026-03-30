@@ -1,0 +1,233 @@
+"use client";
+
+import { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { useChat } from "@ai-sdk/react";
+import { DefaultChatTransport } from "ai";
+import { motion } from "framer-motion";
+import { ChatBubble } from "@/components/ui/ChatBubble";
+import { TypingIndicator } from "@/components/ui/TypingIndicator";
+import { ResponseChips } from "@/components/ui/ResponseChips";
+import { VoiceButton } from "./VoiceButton";
+import { useVoiceInput } from "@/hooks/useVoiceInput";
+
+interface GuidedConversationProps {
+  mood: number;
+  contextTags: string[];
+  sessionType: "quick" | "deep";
+  onComplete: (messages: Array<{ role: string; content: string }>) => void;
+}
+
+function parseChips(text: string): { cleanText: string; chips: string[] } {
+  const chipMatch = text.match(/\[CHIPS:\s*(.+?)\]/);
+  if (!chipMatch) return { cleanText: text, chips: [] };
+
+  const cleanText = text.replace(/\[CHIPS:\s*.+?\]/, "").trim();
+  const chips = chipMatch[1]
+    .split("|")
+    .map((c) => c.trim().replace(/^["']|["']$/g, ""));
+  return { cleanText, chips };
+}
+
+export function GuidedConversation({
+  mood,
+  contextTags,
+  sessionType,
+  onComplete,
+}: GuidedConversationProps) {
+  const [input, setInput] = useState("");
+  const [currentChips, setCurrentChips] = useState<string[]>([]);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const transport = useMemo(
+    () =>
+      new DefaultChatTransport({
+        api: "/api/chat/checkin",
+        body: { mood, contextTags, sessionType },
+      }),
+    [mood, contextTags, sessionType]
+  );
+
+  const { messages, sendMessage, status } = useChat({ transport });
+
+  const isStreaming = status === "streaming" || status === "submitted";
+
+  const voice = useVoiceInput();
+
+  // Auto-scroll to bottom on new messages
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [messages, isStreaming]);
+
+  // Extract chips from latest assistant message
+  useEffect(() => {
+    if (isStreaming) return;
+    const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+    if (!lastAssistant) return;
+
+    const textPart = lastAssistant.parts?.find((p) => p.type === "text");
+    if (!textPart || textPart.type !== "text") return;
+
+    const { chips } = parseChips(textPart.text);
+    setCurrentChips(chips);
+  }, [messages, isStreaming]);
+
+  // Sync voice transcript to input
+  useEffect(() => {
+    if (voice.transcript) {
+      setInput(voice.transcript);
+    }
+  }, [voice.transcript]);
+
+  const handleSend = useCallback(
+    (text?: string) => {
+      const messageText = text ?? input;
+      if (!messageText.trim() || isStreaming) return;
+
+      sendMessage({ text: messageText.trim() });
+      setInput("");
+      setCurrentChips([]);
+
+      if (voice.isListening) voice.stopListening();
+    },
+    [input, isStreaming, sendMessage, voice]
+  );
+
+  const handleChipSelect = useCallback(
+    (chip: string) => {
+      handleSend(chip);
+    },
+    [handleSend]
+  );
+
+  // Check if Guide wants to wrap up
+  const lastAssistantText = useMemo(() => {
+    const last = [...messages].reverse().find((m) => m.role === "assistant");
+    if (!last) return "";
+    const textPart = last.parts?.find((p) => p.type === "text");
+    return textPart?.type === "text" ? textPart.text : "";
+  }, [messages]);
+
+  const showEndSession =
+    !isStreaming &&
+    lastAssistantText.toLowerCase().includes("capture what we explored");
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="flex flex-1 flex-col overflow-hidden"
+    >
+      {/* Messages */}
+      <div ref={scrollRef} className="scrollable flex-1 space-y-3 px-4 py-4">
+        {messages.map((message) => {
+          const textPart = message.parts?.find((p) => p.type === "text");
+          if (!textPart || textPart.type !== "text") return null;
+
+          const displayText =
+            message.role === "assistant"
+              ? parseChips(textPart.text).cleanText
+              : textPart.text;
+
+          if (!displayText) return null;
+
+          return (
+            <ChatBubble key={message.id} role={message.role as "user" | "assistant"}>
+              {displayText}
+            </ChatBubble>
+          );
+        })}
+
+        {isStreaming && messages[messages.length - 1]?.role === "user" && (
+          <div className="flex justify-start">
+            <div className="rounded-2xl rounded-bl-md bg-surface">
+              <TypingIndicator />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Response chips */}
+      <ResponseChips
+        chips={currentChips}
+        onSelect={handleChipSelect}
+        visible={!isStreaming && currentChips.length > 0}
+      />
+
+      {/* End session button */}
+      {showEndSession && (
+        <motion.div
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="px-4 pb-2"
+        >
+          <button
+            onClick={() => {
+              const formatted = messages.map((m) => {
+                const textPart = m.parts?.find((p) => p.type === "text");
+                return {
+                  role: m.role,
+                  content: textPart?.type === "text" ? textPart.text : "",
+                };
+              });
+              onComplete(formatted);
+            }}
+            className="w-full rounded-xl bg-accent/15 py-3 text-sm font-medium text-accent transition-all active:scale-[0.98]"
+          >
+            Save reflection
+          </button>
+        </motion.div>
+      )}
+
+      {/* Input area */}
+      <div className="border-t border-muted/10 bg-background/80 px-4 pb-safe pt-3 backdrop-blur-sm">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSend();
+          }}
+          className="flex items-center gap-2"
+        >
+          <VoiceButton
+            isListening={voice.isListening}
+            isSupported={voice.isSupported}
+            onToggle={() =>
+              voice.isListening ? voice.stopListening() : voice.startListening()
+            }
+          />
+          <input
+            ref={inputRef}
+            type="text"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Share your thoughts..."
+            className="flex-1 rounded-full border border-muted/20 bg-surface/60 px-4 py-2.5 text-sm text-foreground placeholder:text-muted/50 focus:border-primary/40 focus:outline-none"
+          />
+          <motion.button
+            type="submit"
+            disabled={!input.trim() || isStreaming}
+            whileTap={{ scale: 0.9 }}
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/20 text-primary transition-opacity disabled:opacity-30"
+          >
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="m5 12 7-7 7 7" />
+              <path d="M12 19V5" />
+            </svg>
+          </motion.button>
+        </form>
+      </div>
+    </motion.div>
+  );
+}
