@@ -1,124 +1,140 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef, useEffect } from "react";
 import { AnimatePresence } from "framer-motion";
 import { ProgressDots } from "./ProgressDots";
-import { MoodSelector } from "./MoodSelector";
-import { ContextChips } from "./ContextChips";
-import { SessionFork } from "./SessionFork";
+import { CheckInPrefill } from "./CheckInPrefill";
 import { GuidedConversation } from "./GuidedConversation";
 import { SessionSummary } from "./SessionSummary";
 
-type Step = "mood" | "context" | "fork" | "conversation" | "summary";
+type Step = "prefill" | "conversation" | "summary";
+
+const CHECKIN_GREETING_NAME = "Ravi";
+
+const DEFAULT_SESSION_TYPE = "deep" as const;
 
 interface CheckInData {
   mood: number | null;
+  calmness: number | null;
   contextTags: string[];
-  sessionType: "quick" | "deep" | null;
   messages: Array<{ role: string; content: string }>;
+  guideSummary: string | null;
 }
 
 export function CheckInFlow() {
-  const [step, setStep] = useState<Step>("mood");
+  const [step, setStep] = useState<Step>("prefill");
   const [data, setData] = useState<CheckInData>({
     mood: null,
+    calmness: null,
     contextTags: [],
-    sessionType: null,
     messages: [],
+    guideSummary: null,
   });
+  const dataRef = useRef(data);
+  useEffect(() => {
+    dataRef.current = data;
+  }, [data]);
 
-  const handleMoodSelect = useCallback((mood: number) => {
-    setData((prev) => ({ ...prev, mood }));
-    setStep("context");
-  }, []);
-
-  const handleContextContinue = useCallback((tags: string[]) => {
-    setData((prev) => ({ ...prev, contextTags: tags }));
-    setStep("fork");
-  }, []);
-
-  const handleSessionSelect = useCallback((type: "quick" | "deep") => {
-    setData((prev) => ({ ...prev, sessionType: type }));
-    setStep("conversation");
-  }, []);
+  const handlePrefillContinue = useCallback(
+    (payload: { mood: number; calmness: number; contextTags: string[] }) => {
+      setData((prev) => ({
+        ...prev,
+        mood: payload.mood,
+        calmness: payload.calmness,
+        contextTags: payload.contextTags,
+      }));
+      setStep("conversation");
+    },
+    []
+  );
 
   const handleConversationComplete = useCallback(
     async (messages: Array<{ role: string; content: string }>) => {
-      setData((prev) => ({ ...prev, messages }));
-      setStep("summary");
-
-      // Save to Supabase in the background
+      const snap = { ...dataRef.current, messages };
+      let guideSummary: string | null = null;
       try {
-        await fetch("/api/checkin/save", {
+        const res = await fetch("/api/checkin/save", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            mood: data.mood,
-            contextTags: data.contextTags,
-            sessionType: data.sessionType,
+            mood: snap.mood,
+            calmness: snap.calmness,
+            contextTags: snap.contextTags,
+            sessionType: DEFAULT_SESSION_TYPE,
             messages,
           }),
         });
+        if (res.ok) {
+          const json = (await res.json()) as { guideSummary?: string | null };
+          if (typeof json.guideSummary === "string" && json.guideSummary.trim())
+            guideSummary = json.guideSummary.trim();
+        }
       } catch (e) {
         console.error("Failed to save check-in:", e);
       }
+      setData({ ...snap, guideSummary });
+      setStep("summary");
     },
-    [data.mood, data.contextTags, data.sessionType]
+    []
   );
 
   const handleClose = useCallback(() => {
-    // Reset for a new check-in
-    setData({ mood: null, contextTags: [], sessionType: null, messages: [] });
-    setStep("mood");
+    setData({
+      mood: null,
+      calmness: null,
+      contextTags: [],
+      messages: [],
+      guideSummary: null,
+    });
+    setStep("prefill");
   }, []);
-
-  // Time-aware greeting
-  const hour = new Date().getHours();
-  const greeting =
-    hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 
   return (
     <div className="flex h-full flex-col bg-background">
-      {/* Header */}
       <div className="flex-shrink-0 px-6 pt-safe">
         <div className="flex items-center justify-between pt-4 pb-1">
-          <h1 className="font-mono text-xs uppercase tracking-widest text-muted">
-            {greeting}
+          <h1 className="min-w-0 text-lg leading-[1.2] tracking-[-0.02em] sm:text-xl">
+            <span className="font-normal text-muted">Hello,</span>{" "}
+            <span className="font-semibold text-foreground">
+              {CHECKIN_GREETING_NAME}
+            </span>
           </h1>
           {step !== "summary" && <ProgressDots currentStep={step} />}
         </div>
       </div>
 
-      {/* Content */}
       <AnimatePresence mode="wait">
-        {step === "mood" && (
-          <MoodSelector key="mood" onSelect={handleMoodSelect} />
+        {step === "prefill" && (
+          <CheckInPrefill
+            key="prefill"
+            onContinue={handlePrefillContinue}
+            onSkip={() =>
+              handlePrefillContinue({
+                mood: 3,
+                calmness: 3,
+                contextTags: [],
+              })
+            }
+          />
         )}
 
-        {step === "context" && (
-          <ContextChips key="context" onContinue={handleContextContinue} />
-        )}
-
-        {step === "fork" && (
-          <SessionFork key="fork" onSelect={handleSessionSelect} />
-        )}
-
-        {step === "conversation" && data.mood && data.sessionType && (
+        {step === "conversation" && data.mood != null && data.calmness != null && (
           <GuidedConversation
             key="conversation"
             mood={data.mood}
+            calmness={data.calmness}
             contextTags={data.contextTags}
-            sessionType={data.sessionType}
             onComplete={handleConversationComplete}
           />
         )}
 
-        {step === "summary" && data.mood && (
+        {step === "summary" && data.mood != null && (
           <SessionSummary
             key="summary"
             mood={data.mood}
             contextTags={data.contextTags}
             messageCount={data.messages.length}
+            guideSummary={data.guideSummary}
             onClose={handleClose}
           />
         )}

@@ -2,7 +2,7 @@
 
 import { motion } from "framer-motion";
 
-const STEPS = ["mood", "context", "fork", "conversation", "summary"] as const;
+const STEPS = ["prefill", "conversation", "summary"] as const;
 
 interface ProgressDotsProps {
   currentStep: (typeof STEPS)[number];

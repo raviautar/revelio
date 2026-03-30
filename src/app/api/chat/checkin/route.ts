@@ -4,7 +4,7 @@ import { buildGuidePrompt } from "@/lib/guide-prompt";
 import { getRecentMemories } from "@/lib/supabase/db";
 
 export async function POST(req: Request) {
-  const { messages, mood, contextTags, sessionType } = await req.json();
+  const { messages, mood, calmness, contextTags } = await req.json();
 
   // Inject past memories for continuity across sessions
   let previousMemories: string | undefined;
@@ -18,8 +18,8 @@ export async function POST(req: Request) {
     model: guideModel,
     system: buildGuidePrompt({
       mood: mood ?? 3,
+      calmness: typeof calmness === "number" ? calmness : 3,
       contextTags: contextTags ?? [],
-      sessionType: sessionType ?? "quick",
       previousMemories: previousMemories || undefined,
     }),
     messages: await convertToModelMessages(messages),

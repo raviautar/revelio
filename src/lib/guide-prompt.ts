@@ -6,24 +6,30 @@ const MOOD_LABELS: Record<number, string> = {
   5: "great / thriving",
 };
 
+const CALM_LABELS: Record<number, string> = {
+  1: "very little inner room or bandwidth",
+  2: "quite tight on capacity",
+  3: "some inner room — in the middle",
+  4: "mostly spacious inside",
+  5: "plenty of inner room and ease",
+};
+
 export function buildGuidePrompt(params: {
   mood: number;
+  calmness: number;
   contextTags: string[];
-  sessionType: "quick" | "deep";
   previousMemories?: string;
 }): string {
-  const { mood, contextTags, sessionType, previousMemories } = params;
+  const { mood, calmness, contextTags, previousMemories } = params;
 
   const moodDescription = MOOD_LABELS[mood] ?? "unknown";
+  const calmDescription = CALM_LABELS[calmness] ?? "unknown";
   const contextList =
     contextTags.length > 0
       ? contextTags.join(", ")
       : "nothing specific mentioned";
 
-  const depthInstruction =
-    sessionType === "quick"
-      ? `This is a brief check-in. Ask 2-3 focused questions, then gently close the session by saying something like "Thank you for sharing. Would you like me to capture what we explored today?"`
-      : `This is a deeper session. You may ask 6-10 questions, gradually going deeper. When you sense a natural endpoint, gently close by asking "Would you like me to capture what we explored today?"`;
+  const sessionPacing = `This is an open-ended guided check-in. Follow what the person offers with one question at a time; depth matters more than count. They can end the session at any moment from the app — you cannot see that control. When the exchange feels naturally complete, or they seem ready to pause, gently close by asking something like "Would you like me to capture what we explored today?"`;
 
   const memoryContext = previousMemories
     ? `\n\nYou have context from this person's previous reflections:\n${previousMemories}\n\nUse this to notice patterns or ask about themes that have come up before, but never recite it back verbatim.`
@@ -70,10 +76,11 @@ Make these options genuine — they should represent real directions the convers
 
 ## Current session context
 - The user's current mood: ${moodDescription} (${mood}/5)
+- How much inner room / capacity they report: ${calmDescription} (${calmness}/5)
 - Topics on their mind: ${contextList}
-- ${depthInstruction}
+- ${sessionPacing}
 ${memoryContext}
 
 ## Starting the conversation
-Begin with a brief, warm acknowledgment of their mood and context, then ask your first question. Do not say "Welcome" or introduce yourself. Just begin naturally, as if continuing a relationship that already exists.`;
+Begin with a brief, warm acknowledgment of their mood, how much spare capacity or inner room they seem to be carrying (from the scale above), and what is on their mind, then ask your first question. Do not say "Welcome" or introduce yourself. Just begin naturally, as if continuing a relationship that already exists.`;
 }

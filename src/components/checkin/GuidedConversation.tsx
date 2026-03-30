@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
+import type { UIMessage } from "ai";
 import { motion } from "framer-motion";
 import { ChatBubble } from "@/components/ui/ChatBubble";
 import { TypingIndicator } from "@/components/ui/TypingIndicator";
@@ -12,8 +13,8 @@ import { useVoiceInput } from "@/hooks/useVoiceInput";
 
 interface GuidedConversationProps {
   mood: number;
+  calmness: number;
   contextTags: string[];
-  sessionType: "quick" | "deep";
   onComplete: (messages: Array<{ role: string; content: string }>) => void;
 }
 
@@ -28,10 +29,22 @@ function parseChips(text: string): { cleanText: string; chips: string[] } {
   return { cleanText, chips };
 }
 
+function messagesToPayload(
+  messages: UIMessage[]
+): Array<{ role: string; content: string }> {
+  return messages.map((m) => {
+    const textPart = m.parts?.find((p) => p.type === "text");
+    return {
+      role: m.role,
+      content: textPart?.type === "text" ? textPart.text : "",
+    };
+  });
+}
+
 export function GuidedConversation({
   mood,
+  calmness,
   contextTags,
-  sessionType,
   onComplete,
 }: GuidedConversationProps) {
   const [input, setInput] = useState("");
@@ -43,9 +56,9 @@ export function GuidedConversation({
     () =>
       new DefaultChatTransport({
         api: "/api/chat/checkin",
-        body: { mood, contextTags, sessionType },
+        body: { mood, calmness, contextTags },
       }),
-    [mood, contextTags, sessionType]
+    [mood, calmness, contextTags]
   );
 
   const { messages, sendMessage, status } = useChat({ transport });
@@ -54,14 +67,12 @@ export function GuidedConversation({
 
   const voice = useVoiceInput();
 
-  // Auto-scroll to bottom on new messages
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
   }, [messages, isStreaming]);
 
-  // Extract chips from latest assistant message
   useEffect(() => {
     if (isStreaming) return;
     const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
@@ -74,7 +85,6 @@ export function GuidedConversation({
     setCurrentChips(chips);
   }, [messages, isStreaming]);
 
-  // Sync voice transcript to input
   useEffect(() => {
     if (voice.transcript) {
       setInput(voice.transcript);
@@ -102,7 +112,10 @@ export function GuidedConversation({
     [handleSend]
   );
 
-  // Check if Guide wants to wrap up
+  const finishSession = useCallback(() => {
+    onComplete(messagesToPayload(messages));
+  }, [messages, onComplete]);
+
   const lastAssistantText = useMemo(() => {
     const last = [...messages].reverse().find((m) => m.role === "assistant");
     if (!last) return "";
@@ -110,7 +123,7 @@ export function GuidedConversation({
     return textPart?.type === "text" ? textPart.text : "";
   }, [messages]);
 
-  const showEndSession =
+  const showSaveReflection =
     !isStreaming &&
     lastAssistantText.toLowerCase().includes("capture what we explored");
 
@@ -121,7 +134,21 @@ export function GuidedConversation({
       exit={{ opacity: 0 }}
       className="flex flex-1 flex-col overflow-hidden"
     >
-      {/* Messages */}
+      <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-muted/10 bg-background/90 px-4 py-2.5 backdrop-blur-sm">
+        <span className="text-xs font-medium text-muted">The Guide</span>
+        <button
+          type="button"
+          disabled={isStreaming}
+          onClick={() => {
+            if (navigator.vibrate) navigator.vibrate(10);
+            finishSession();
+          }}
+          className="rounded-full border border-muted/25 bg-surface/60 px-3.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-primary/35 hover:text-primary disabled:pointer-events-none disabled:opacity-40"
+        >
+          Conclude session
+        </button>
+      </div>
+
       <div ref={scrollRef} className="scrollable flex-1 space-y-3 px-4 py-4">
         {messages.map((message) => {
           const textPart = message.parts?.find((p) => p.type === "text");
@@ -150,30 +177,23 @@ export function GuidedConversation({
         )}
       </div>
 
-      {/* Response chips */}
       <ResponseChips
         chips={currentChips}
         onSelect={handleChipSelect}
         visible={!isStreaming && currentChips.length > 0}
       />
 
-      {/* End session button */}
-      {showEndSession && (
+      {showSaveReflection && (
         <motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           className="px-4 pb-2"
         >
           <button
+            type="button"
             onClick={() => {
-              const formatted = messages.map((m) => {
-                const textPart = m.parts?.find((p) => p.type === "text");
-                return {
-                  role: m.role,
-                  content: textPart?.type === "text" ? textPart.text : "",
-                };
-              });
-              onComplete(formatted);
+              if (navigator.vibrate) navigator.vibrate(12);
+              finishSession();
             }}
             className="w-full rounded-xl bg-accent/15 py-3 text-sm font-medium text-accent transition-all active:scale-[0.98]"
           >
@@ -182,7 +202,6 @@ export function GuidedConversation({
         </motion.div>
       )}
 
-      {/* Input area */}
       <div className="border-t border-muted/10 bg-background/80 px-4 pb-safe pt-3 backdrop-blur-sm">
         <form
           onSubmit={(e) => {

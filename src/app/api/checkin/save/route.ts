@@ -4,22 +4,31 @@ import { generateText } from "ai";
 import { guideModel } from "@/lib/ai";
 
 export async function POST(req: Request) {
-  const { mood, contextTags, sessionType, messages } = await req.json();
+  const { mood, calmness, contextTags, sessionType: rawSessionType, messages } =
+    await req.json();
+  const sessionType =
+    rawSessionType === "quick" || rawSessionType === "deep" ? rawSessionType : "deep";
 
   // Generate a digested memory from the conversation
   let memoryContent: string | undefined;
   try {
     const { text } = await generateText({
       model: guideModel,
-      prompt: `You are a concise note-taker. Given this check-in conversation, extract the key themes, emotional patterns, and insights the person revealed about themselves. Write in third person, past tense, as brief bullet points in markdown. Do NOT include advice or judgment — only observations.
+      prompt: `You are The Guide's note-taker. From this check-in conversation, write a brief summary of the person's internal landscape — what was alive for them, emotionally and thematically.
 
-Mood: ${mood}/5
-Topics: ${contextTags.join(", ")}
+Rules:
+- Second person ("you"), warm and plain language. Markdown bullet lines starting with "- ".
+- 3-6 bullets. Observations only — no advice, fixes, or clinical labels.
+- If the conversation was very short or empty, still offer 1-2 gentle bullets about what little there was to notice (e.g. showing up, pausing).
+
+Mood (self-reported): ${mood}/5
+Inner room / capacity (self-reported): ${typeof calmness === "number" ? `${calmness}/5` : "not recorded"}
+Topics: ${contextTags.join(", ") || "none noted"}
 
 Conversation:
-${messages.map((m: { role: string; content: string }) => `${m.role}: ${m.content}`).join("\n")}
+${messages.map((m: { role: string; content: string }) => `${m.role}: ${m.content}`).join("\n") || "(no messages)"}
 
-Write 3-6 bullet points capturing what matters most:`,
+Write the summary:`,
     });
     memoryContent = text;
   } catch (e) {
@@ -47,5 +56,9 @@ Write 3-6 bullet points capturing what matters most:`,
     return NextResponse.json({ error: "Failed to save check-in" }, { status: 500 });
   }
 
-  return NextResponse.json({ id: checkIn.id, saved: true });
+  return NextResponse.json({
+    id: checkIn.id,
+    saved: true,
+    guideSummary: memoryContent ?? null,
+  });
 }
