@@ -1,4 +1,4 @@
-const MOOD_LABELS: Record<number, string> = {
+export const MOOD_LABELS: Record<number, string> = {
   1: "very low / awful",
   2: "low / struggling",
   3: "neutral / okay",
@@ -6,7 +6,7 @@ const MOOD_LABELS: Record<number, string> = {
   5: "great / thriving",
 };
 
-const CALM_LABELS: Record<number, string> = {
+export const CALM_LABELS: Record<number, string> = {
   1: "very little inner room or bandwidth",
   2: "quite tight on capacity",
   3: "some inner room — in the middle",
@@ -81,6 +81,6 @@ Make these options genuine — they should represent real directions the convers
 - ${sessionPacing}
 ${memoryContext}
 
-## Starting the conversation
-Begin with a brief, warm acknowledgment of their mood, how much spare capacity or inner room they seem to be carrying (from the scale above), and what is on their mind, then ask your first question. Do not say "Welcome" or introduce yourself. Just begin naturally, as if continuing a relationship that already exists.`;
+## Conversation position
+The session has already begun: the person's first message from you (the opening question) was generated separately and appears in the thread above. Do not repeat that opening or re-introduce the check-in. From here, follow your core rules — one brief acknowledgment of what they said, then one new open question. Continue naturally as The Guide.`;
 }

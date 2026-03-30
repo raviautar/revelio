@@ -1,6 +1,12 @@
 "use client";
 
-import { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import {
+  useState,
+  useEffect,
+  useRef,
+  useMemo,
+  useCallback,
+} from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
 import type { UIMessage } from "ai";
@@ -10,6 +16,7 @@ import { TypingIndicator } from "@/components/ui/TypingIndicator";
 import { ResponseChips } from "@/components/ui/ResponseChips";
 import { VoiceButton } from "./VoiceButton";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
+import { buildFallbackOpening } from "@/lib/opening-prompt";
 
 interface GuidedConversationProps {
   mood: number;
@@ -41,12 +48,55 @@ function messagesToPayload(
   });
 }
 
-export function GuidedConversation({
+function GuideToolbar({
+  onConclude,
+  concludeDisabled,
+}: {
+  onConclude: () => void;
+  concludeDisabled?: boolean;
+}) {
+  return (
+    <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-muted/10 bg-background/90 px-4 py-2.5 backdrop-blur-sm">
+      <span className="text-xs font-medium text-muted">The Guide</span>
+      <button
+        type="button"
+        disabled={concludeDisabled}
+        onClick={() => {
+          if (navigator.vibrate) navigator.vibrate(10);
+          onConclude();
+        }}
+        className="rounded-full border border-muted/25 bg-surface/60 px-3.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-primary/35 hover:text-primary disabled:pointer-events-none disabled:opacity-40"
+      >
+        Conclude session
+      </button>
+    </div>
+  );
+}
+
+function GuidedChatSession({
   mood,
   calmness,
   contextTags,
+  openingText,
   onComplete,
-}: GuidedConversationProps) {
+}: {
+  mood: number;
+  calmness: number;
+  contextTags: string[];
+  openingText: string;
+  onComplete: (messages: Array<{ role: string; content: string }>) => void;
+}) {
+  const openingIdRef = useRef(`guide-opening-${crypto.randomUUID()}`);
+  const openingMessage = useMemo(
+    () =>
+      ({
+        id: openingIdRef.current,
+        role: "assistant" as const,
+        parts: [{ type: "text" as const, text: openingText }],
+      }) satisfies UIMessage,
+    [openingText]
+  );
+
   const [input, setInput] = useState("");
   const [currentChips, setCurrentChips] = useState<string[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -61,7 +111,10 @@ export function GuidedConversation({
     [mood, calmness, contextTags]
   );
 
-  const { messages, sendMessage, status } = useChat({ transport });
+  const { messages, sendMessage, status } = useChat<UIMessage>({
+    transport,
+    messages: [openingMessage],
+  });
 
   const isStreaming = status === "streaming" || status === "submitted";
 
@@ -128,27 +181,11 @@ export function GuidedConversation({
     lastAssistantText.toLowerCase().includes("capture what we explored");
 
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      className="flex flex-1 flex-col overflow-hidden"
-    >
-      <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-muted/10 bg-background/90 px-4 py-2.5 backdrop-blur-sm">
-        <span className="text-xs font-medium text-muted">The Guide</span>
-        <button
-          type="button"
-          disabled={isStreaming}
-          onClick={() => {
-            if (navigator.vibrate) navigator.vibrate(10);
-            finishSession();
-          }}
-          className="rounded-full border border-muted/25 bg-surface/60 px-3.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-primary/35 hover:text-primary disabled:pointer-events-none disabled:opacity-40"
-        >
-          Conclude session
-        </button>
-      </div>
-
+    <div className="flex flex-1 flex-col overflow-hidden">
+      <GuideToolbar
+        onConclude={finishSession}
+        concludeDisabled={isStreaming}
+      />
       <div ref={scrollRef} className="scrollable flex-1 space-y-3 px-4 py-4">
         {messages.map((message) => {
           const textPart = message.parts?.find((p) => p.type === "text");
@@ -247,6 +284,79 @@ export function GuidedConversation({
           </motion.button>
         </form>
       </div>
+    </div>
+  );
+}
+
+export function GuidedConversation({
+  mood,
+  calmness,
+  contextTags,
+  onComplete,
+}: GuidedConversationProps) {
+  const [openingText, setOpeningText] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch("/api/chat/checkin/opening", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ mood, calmness, contextTags }),
+        });
+        const data = (await res.json()) as { opening?: unknown };
+        const raw =
+          typeof data.opening === "string" ? data.opening.trim() : "";
+        if (cancelled) return;
+        if (raw.length > 0) {
+          setOpeningText(raw);
+        } else {
+          setOpeningText(
+            buildFallbackOpening({ mood, calmness, contextTags })
+          );
+        }
+      } catch {
+        if (!cancelled) {
+          setOpeningText(
+            buildFallbackOpening({ mood, calmness, contextTags })
+          );
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [mood, calmness, contextTags]);
+
+  return (
+    <motion.div
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      className="flex flex-1 flex-col overflow-hidden"
+    >
+      {openingText === null ? (
+        <>
+          <GuideToolbar onConclude={() => onComplete([])} />
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12">
+            <div className="rounded-2xl rounded-bl-md bg-surface px-4 py-3">
+              <TypingIndicator />
+            </div>
+            <p className="text-center text-xs text-muted">
+              Finding a place to begin…
+            </p>
+          </div>
+        </>
+      ) : (
+        <GuidedChatSession
+          mood={mood}
+          calmness={calmness}
+          contextTags={contextTags}
+          openingText={openingText}
+          onComplete={onComplete}
+        />
+      )}
     </motion.div>
   );
 }
