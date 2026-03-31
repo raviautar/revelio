@@ -1,5 +1,5 @@
-import { CheckInFlow } from "@/components/checkin/CheckInFlow";
+import { SessionFlow } from "@/components/session/SessionFlow";
 
 export default function CheckInPage() {
-  return <CheckInFlow />;
+  return <SessionFlow />;
 }

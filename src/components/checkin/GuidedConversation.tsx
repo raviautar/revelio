@@ -6,6 +6,8 @@ import {
   useRef,
   useMemo,
   useCallback,
+  forwardRef,
+  useImperativeHandle,
 } from "react";
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
@@ -14,15 +16,24 @@ import { motion } from "framer-motion";
 import { ChatBubble } from "@/components/ui/ChatBubble";
 import { TypingIndicator } from "@/components/ui/TypingIndicator";
 import { ResponseChips } from "@/components/ui/ResponseChips";
+import { MagicButton } from "@/components/ui/MagicButton";
 import { VoiceButton } from "./VoiceButton";
 import { useVoiceInput } from "@/hooks/useVoiceInput";
 import { buildFallbackOpening } from "@/lib/opening-prompt";
+import type { ConcludeStatus } from "@/types/session";
+
+export interface GuideHandle {
+  injectFollowUp: (items: string[]) => void;
+  getMessages: () => Array<{ role: string; content: string }>;
+}
 
 interface GuidedConversationProps {
   mood: number;
   calmness: number;
   contextTags: string[];
-  onComplete: (messages: Array<{ role: string; content: string }>) => void;
+  concludeStatus: ConcludeStatus;
+  onConclude: (messages: Array<{ role: string; content: string }>) => void;
+  onUserMessageCountChange?: (count: number) => void;
 }
 
 function parseChips(text: string): { cleanText: string; chips: string[] } {
@@ -48,44 +59,29 @@ function messagesToPayload(
   });
 }
 
-function GuideToolbar({
-  onConclude,
-  concludeDisabled,
-}: {
-  onConclude: () => void;
-  concludeDisabled?: boolean;
-}) {
-  return (
-    <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-muted/10 bg-background/90 px-4 py-2.5 backdrop-blur-sm">
-      <span className="text-xs font-medium text-muted">The Guide</span>
-      <button
-        type="button"
-        disabled={concludeDisabled}
-        onClick={() => {
-          if (navigator.vibrate) navigator.vibrate(10);
-          onConclude();
-        }}
-        className="rounded-full border border-muted/25 bg-surface/60 px-3.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:border-primary/35 hover:text-primary disabled:pointer-events-none disabled:opacity-40"
-      >
-        Conclude session
-      </button>
-    </div>
-  );
-}
-
-function GuidedChatSession({
-  mood,
-  calmness,
-  contextTags,
-  openingText,
-  onComplete,
-}: {
-  mood: number;
-  calmness: number;
-  contextTags: string[];
-  openingText: string;
-  onComplete: (messages: Array<{ role: string; content: string }>) => void;
-}) {
+const GuidedChatSession = forwardRef<
+  GuideHandle,
+  {
+    mood: number;
+    calmness: number;
+    contextTags: string[];
+    openingText: string;
+    concludeStatus: ConcludeStatus;
+    onConclude: (messages: Array<{ role: string; content: string }>) => void;
+    onUserMessageCountChange?: (count: number) => void;
+  }
+>(function GuidedChatSession(
+  {
+    mood,
+    calmness,
+    contextTags,
+    openingText,
+    concludeStatus,
+    onConclude,
+    onUserMessageCountChange,
+  },
+  ref
+) {
   const openingIdRef = useRef(`guide-opening-${crypto.randomUUID()}`);
   const openingMessage = useMemo(
     () =>
@@ -118,6 +114,28 @@ function GuidedChatSession({
 
   const isStreaming = status === "streaming" || status === "submitted";
 
+  // Track user message count
+  const userMessageCount = useMemo(
+    () => messages.filter((m) => m.role === "user").length,
+    [messages]
+  );
+
+  useEffect(() => {
+    onUserMessageCountChange?.(userMessageCount);
+  }, [userMessageCount, onUserMessageCountChange]);
+
+  // Expose imperative handle for follow-up injection
+  useImperativeHandle(ref, () => ({
+    injectFollowUp(items: string[]) {
+      if (items.length === 0) return;
+      const text = `I'd like to explore these further: ${items.join(", ")}`;
+      sendMessage({ text });
+    },
+    getMessages() {
+      return messagesToPayload(messages);
+    },
+  }));
+
   const voice = useVoiceInput();
 
   useEffect(() => {
@@ -128,7 +146,9 @@ function GuidedChatSession({
 
   useEffect(() => {
     if (isStreaming) return;
-    const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+    const lastAssistant = [...messages]
+      .reverse()
+      .find((m) => m.role === "assistant");
     if (!lastAssistant) return;
 
     const textPart = lastAssistant.parts?.find((p) => p.type === "text");
@@ -165,27 +185,23 @@ function GuidedChatSession({
     [handleSend]
   );
 
-  const finishSession = useCallback(() => {
-    onComplete(messagesToPayload(messages));
-  }, [messages, onComplete]);
-
-  const lastAssistantText = useMemo(() => {
-    const last = [...messages].reverse().find((m) => m.role === "assistant");
-    if (!last) return "";
-    const textPart = last.parts?.find((p) => p.type === "text");
-    return textPart?.type === "text" ? textPart.text : "";
-  }, [messages]);
-
-  const showSaveReflection =
-    !isStreaming &&
-    lastAssistantText.toLowerCase().includes("capture what we explored");
+  const handleConclude = useCallback(() => {
+    onConclude(messagesToPayload(messages));
+  }, [messages, onConclude]);
 
   return (
     <div className="flex flex-1 flex-col overflow-hidden">
-      <GuideToolbar
-        onConclude={finishSession}
-        concludeDisabled={isStreaming}
-      />
+      {/* Toolbar */}
+      <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-muted/10 bg-background/90 px-4 py-2.5 backdrop-blur-sm">
+        <span className="text-xs font-medium text-muted">The Guide</span>
+        <MagicButton
+          status={concludeStatus}
+          userMessageCount={userMessageCount}
+          onClick={handleConclude}
+        />
+      </div>
+
+      {/* Messages */}
       <div ref={scrollRef} className="scrollable flex-1 space-y-3 px-4 py-4">
         {messages.map((message) => {
           const textPart = message.parts?.find((p) => p.type === "text");
@@ -199,7 +215,10 @@ function GuidedChatSession({
           if (!displayText) return null;
 
           return (
-            <ChatBubble key={message.id} role={message.role as "user" | "assistant"}>
+            <ChatBubble
+              key={message.id}
+              role={message.role as "user" | "assistant"}
+            >
               {displayText}
             </ChatBubble>
           );
@@ -220,25 +239,7 @@ function GuidedChatSession({
         visible={!isStreaming && currentChips.length > 0}
       />
 
-      {showSaveReflection && (
-        <motion.div
-          initial={{ opacity: 0, y: 8 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="px-4 pb-2"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              if (navigator.vibrate) navigator.vibrate(12);
-              finishSession();
-            }}
-            className="w-full rounded-xl bg-accent/15 py-3 text-sm font-medium text-accent transition-all active:scale-[0.98]"
-          >
-            Save reflection
-          </button>
-        </motion.div>
-      )}
-
+      {/* Input */}
       <div className="border-t border-muted/10 bg-background/80 px-4 pb-safe pt-3 backdrop-blur-sm">
         <form
           onSubmit={(e) => {
@@ -286,14 +287,22 @@ function GuidedChatSession({
       </div>
     </div>
   );
-}
+});
 
-export function GuidedConversation({
-  mood,
-  calmness,
-  contextTags,
-  onComplete,
-}: GuidedConversationProps) {
+export const GuidedConversation = forwardRef<
+  GuideHandle,
+  GuidedConversationProps
+>(function GuidedConversation(
+  {
+    mood,
+    calmness,
+    contextTags,
+    concludeStatus,
+    onConclude,
+    onUserMessageCountChange,
+  },
+  ref
+) {
   const [openingText, setOpeningText] = useState<string | null>(null);
 
   useEffect(() => {
@@ -330,15 +339,12 @@ export function GuidedConversation({
   }, [mood, calmness, contextTags]);
 
   return (
-    <motion.div
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-      className="flex flex-1 flex-col overflow-hidden"
-    >
+    <div className="flex flex-1 flex-col overflow-hidden">
       {openingText === null ? (
         <>
-          <GuideToolbar onConclude={() => onComplete([])} />
+          <div className="flex flex-shrink-0 items-center justify-between gap-3 border-b border-muted/10 bg-background/90 px-4 py-2.5 backdrop-blur-sm">
+            <span className="text-xs font-medium text-muted">The Guide</span>
+          </div>
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12">
             <div className="rounded-2xl rounded-bl-md bg-surface px-4 py-3">
               <TypingIndicator />
@@ -350,13 +356,16 @@ export function GuidedConversation({
         </>
       ) : (
         <GuidedChatSession
+          ref={ref}
           mood={mood}
           calmness={calmness}
           contextTags={contextTags}
           openingText={openingText}
-          onComplete={onComplete}
+          concludeStatus={concludeStatus}
+          onConclude={onConclude}
+          onUserMessageCountChange={onUserMessageCountChange}
         />
       )}
-    </motion.div>
+    </div>
   );
-}
+});
